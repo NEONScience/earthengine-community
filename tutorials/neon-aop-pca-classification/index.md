@@ -41,21 +41,22 @@ This tutorial will cover:
 
 ## 1. Read in the NEON Hyperspectral Image Collection and select the Area of Interest
 
-[Part 1 - Open In Code Editor](https://code.earthengine.google.com/6ced0612c8b83c07563aeaf838758d5b)
+[Part 1 - Open In Code Editor](https://code.earthengine.google.com/7350392076e1044dab84a1af45355e58)
 
 Retrieve the [NEON Surface Bidirectional Reflectance](https://developers.google.com/earth-engine/datasets/catalog/projects_neon-prod-earthengine_assets_HSI_REFL_002) as an `ee.ImageCollection` and select the site and date. This tutorial will focus on the [Smithsonian Environmental Research Center NEON / SERC](https://www.neonscience.org/field-sites/serc) site in Maryland as an example. NEON airborne data are typically collected at 1000 m Above Ground Level (AGL), and flights are targeted during cloud-free conditions, if possible. Unlike satellite data, the aircraft is collecting below the clouds, which means cloud filtering is not an option. Instead, NEON reflectance data include a Weather Quality Indicator (WQI) band, which indicates percent cloud cover, as recorded by flight operators collecting the data. NEON recommends using < 10% cloud cover data, when possible. In the first script, we'll map the cloud cover conditions for the SERC 2022 collection and select an area that was collected in the best weather conditions that encompasses a variety of land cover types. This AOI will be used in the rest of the lesson.
 
 ```js
 // ------------------------------------------------------------
-// Load NEON bidirectional reflectance, inspect weather QA, 
+// Load NEON bidirectional reflectance, inspect weather QA,
 // and define the area of interest in a cloud-free area.
 // ------------------------------------------------------------
 
 // Display all available images for the NEON bidirectional reflectance image collection
-// at the Smithsonian Environmental Research Center (SERC) site (https://www.neonscience.org/field-sites/serc)
+// at the Smithsonian Environmental Research Center (SERC) site.
+// https://www.neonscience.org/field-sites/serc
 // Find info about all of NEON's sites here: https://www.neonscience.org/field-sites
 var reflCol = ee.ImageCollection('projects/neon-prod-earthengine/assets/HSI_REFL/002')
-                .filterMetadata('NEON_SITE', 'equals', 'SERC')
+  .filterMetadata('NEON_SITE', 'equals', 'SERC');
 
 // Display available images in the HSI_REFL/002 Image Collection at SERC
 print('NEON Bidirectional Reflectance Images at the SERC site:');
@@ -92,7 +93,7 @@ Map.addLayer(
 );
 
 // Reflectance RGB (<10% cloud cover only)
-Map.addLayer(reflImage, {bands: ['B053','B035','B019'], min: 103, max: 1160}, 'Reflectance RGB');
+Map.addLayer(clearRefl, {bands: ['B053', 'B035', 'B019'], min: 103, max: 1160}, 'Reflectance RGB');
 
 // Define area of interest
 // Select area within the <10% cloud cover that encompasses some different land cover types
@@ -106,7 +107,7 @@ var reflProperties = reflImage.toDictionary();
 
 // data citation - see https://www.neonscience.org/data/guidelines-policies/citing
 var reflCitation = reflProperties.select(['CITATION']);
-print('Data Citation:', reflCitation)
+print('Data Citation:', reflCitation);
 ```
 
 ![SERC 2022 WQI](serc-wqi-map.png)
@@ -117,9 +118,9 @@ print('Data Citation:', reflCitation)
 
 ## 2. Compute Principal Component Analysis on reflectance data using representative sampling
 
-[Part 2 - Open In Code Editor](https://code.earthengine.google.com/43e5384471f9fbdec5b1b76d96f27080)
+[Part 2 - Open In Code Editor](https://code.earthengine.google.com/e58c50baf9d773764c9175acaaba3517)
 
-With 426 spectral bands, computing PCA statistics across every pixel in the AOI would be memory-intensive in Earth Engine. Instead, this script draws a small representative sample of pixels (5,000 points at 1 m resolution) and uses that sample to estimate the band means and covariance matrix. The `geometry()` of the sampled `FeatureCollection` is a MultiPoint — so when passed to `reduceRegion`, statistics are computed only at those 5,000 pixel locations. The resulting 426 × 426 covariance matrix is estimated from that sample, which keeps memory and compute time manageable.
+With 426 spectral bands, computing PCA statistics across every pixel in the AOI would be memory-intensive in Earth Engine. Instead, this script draws a small representative sample of pixels (2,000 points at 1 m resolution) and uses that sample to estimate the band means and covariance matrix. The `geometry()` of the sampled `FeatureCollection` is a MultiPoint — so when passed to `reduceRegion`, statistics are computed only at those 2,000 pixel locations. The resulting 426 × 426 covariance matrix is estimated from that sample, which keeps memory and compute time manageable.
 
 The `calcImagePca` function carries out four steps:
 1. Convert the multi-band image to an array image for matrix algebra.
@@ -142,7 +143,8 @@ var aoi = ee.Geometry.Rectangle([-76.5413, 38.8624, -76.5183, 38.8968]);
 // Analysis settings.
 var analysisScale = 1;
 var statsScale = 1;
-var numberOfSamples = 2000; // sample count should be at least several times larger than band count (426)
+// Sample count should be at least several times larger than band count (426).
+var numberOfSamples = 2000;
 var numComponents = 5;
 
 // Load NEON reflectance for SERC in 2022 and clip to the AOI.
@@ -150,6 +152,7 @@ var reflImage = ee.ImageCollection('projects/neon-prod-earthengine/assets/HSI_RE
   .filterMetadata('NEON_SITE', 'equals', 'SERC')
   .filterDate('2022-01-01', '2022-12-31')
   .first()
+  .select('B.*')
   .clip(aoi);
 
 // Create a natural-color RGB composite for visualization.
@@ -246,6 +249,7 @@ function calcImagePca(image, numComponents, samplePoints, scale) {
   // Compute eigenvalues and eigenvectors.
   var covarArray = ee.Array(covar.get('array'));
   var eigens = covarArray.eigen();
+  var eigenValues = eigens.slice(1, 0, 1).project([0]);
   var eigenVectors = eigens.slice(1, 1);
 
   // Project the centered image onto the eigenvectors.
@@ -253,48 +257,30 @@ function calcImagePca(image, numComponents, samplePoints, scale) {
     .matrixMultiply(meanCentered.toArray(1));
 
   // Return the first n principal components.
-  return principalComponents
+  var pcaImage = principalComponents
     .arrayProject([0])
     .arraySlice(0, 0, numComponents)
     .arrayFlatten([getNewBandNames('PC', numComponents)]);
+
+  return {pcaImage: pcaImage, eigenValues: eigenValues};
 }
 
 // ------------------------------------------------------------
 // Apply PCA
 // ------------------------------------------------------------
-var pcaImage = calcImagePca(
+var pcaResult = calcImagePca(
   reflImage,
   numComponents,
   samplePoints,
   statsScale
 );
+var pcaImage = pcaResult.pcaImage;
+var eigenValues = pcaResult.eigenValues;
 
 print('PCA image', pcaImage);
 
 // Print variance explained by each of the top PCs.
 // Eigenvalues from the covariance matrix give the variance each PC captures.
-var bandNames = reflImage.bandNames();
-var meanDict = reflImage.reduceRegion({
-  reducer: ee.Reducer.mean(),
-  geometry: samplePoints.geometry(),
-  scale: statsScale,
-  maxPixels: 1e13,
-  bestEffort: true,
-  tileScale: 16
-});
-var meanArray = ee.Image.constant(meanDict.values(bandNames))
-  .rename(bandNames).toArray().arrayRepeat(0, 1);
-var meanCentered = reflImage.toArray().subtract(meanArray);
-var covar = meanCentered.reduceRegion({
-  reducer: ee.Reducer.centeredCovariance(),
-  geometry: samplePoints.geometry(),
-  scale: statsScale,
-  maxPixels: 1e13,
-  bestEffort: true,
-  tileScale: 16
-});
-var eigenValues = ee.Array(covar.get('array')).eigen()
-  .slice(1, 0, 1).project([0]);
 var totalVariance = eigenValues.reduce(ee.Reducer.sum(), [0]).get([0]);
 var pctEach = eigenValues.slice(0, 0, numComponents)
   .divide(totalVariance).multiply(100);
@@ -324,21 +310,25 @@ print('Variance explained by top PCs', ee.Dictionary({
 The variance output lets you confirm how much spectral information the top PCs retain. For this AOI, you should see something close to the following:
 
 ```
-pctEach:       [87.1, 9.2, 1.5, 0.6, 0.5]
-pctCumulative: [87.1, 96.4, 97.9, 98.5, 99.0]
+pctEach:       [87.4, 9.0, 1.5, 0.65, 0.45]
+pctCumulative: [87.4, 96.4, 97.9, 98.6, 99.0]
 ```
 
 PC1 alone captures roughly 87% of the total variance, reflecting the dominant spectral variation across vegetation, soil, and man-made surfaces in the scene. PC2 adds another ~9%, and by PC5, the cumulative variance is already around 99%, which means five principal components preserve nearly all the spectral structure of the original 426 bands. The remaining bands contribute mostly sensor noise and correlated atmospheric effects. This steep drop-off is typical of hyperspectral data, where adjacent bands are highly correlated, and is exactly why PCA is an effective dimensionality-reduction step before classification.
 
+**Note:** Part 3 loads the PCA image as an asset rather than recomputing it. Before moving on, uncomment the `Export.image.toAsset` block at the end of the Part 2 script, replace `<your-cloud-project>` with your own Google Cloud project ID, run the script, and start the export from the **Tasks** tab. Wait for the export to finish before running Part 3.
+
 ## 3. k-Means Unsupervised Classification
 
-[Part 3 - Open In Code Editor](https://code.earthengine.google.com/8899371c84fa576e1992d7cd32326337)
+[Part 3 - Open In Code Editor](https://code.earthengine.google.com/9443eba1585bbe651a4e5ee429746457)
 
 k-Means is an unsupervised clustering algorithm that groups pixels purely by spectral and structural similarity, with no human-provided class labels. This makes it a useful first-pass classification tool: you can run it immediately after PCA without any training data, and the resulting clusters often correspond to land cover types that can then be interpreted visually.
 
 The workflow here uses a z-scored PCA + CHM feature stack. Z-scoring is important for k-Means because the algorithm measures distance in feature space. Without the z-score, a band with a large numeric range (like raw reflectance values in the thousands) would dominate the clustering and suppress the contribution of narrower-range bands like the CHM. After clustering into 8 groups, each cluster's mean reflectance (from the RGB bands) and mean CHM height are computed to help you assign semantic land cover labels by visually comparing with the RGB reflectance image and CHM layers.
 
 As a quick QA step, the script also generates a per-pixel confidence score to flag pixels that sit near cluster boundaries and may be ambiguously assigned.
+
+**Note:** This script requires the PCA asset exported at the end of Part 2. Replace `<your-cloud-project>` in the `pcImage` asset path with your own Google Cloud project ID. Part 4 in turn loads the z-scored feature stack (`zStack`) as an asset, so also uncomment the `Export.image.toAsset` block in section 3a, update the project ID, and run the export from the **Tasks** tab before moving on to Part 4.
 
 ### 3a. Create z-scored feature stack and run k-Means
 
@@ -437,7 +427,7 @@ zStack = zStack.rename(zBandNames);
 print('Z-scored feature stack', zStack);
 
 // ------------------------------------------------------------
-// Uncomment to export the z-scored feature stack as an asset so it 
+// Uncomment to export the z-scored feature stack as an asset so it
 // can be loaded directly in subsequent scripts without recomputing.
 // ------------------------------------------------------------
 // Export.image.toAsset({
@@ -495,7 +485,7 @@ var training = zStack.sample({
   geometries: false
 });
 
-var num_clusters = 8
+var num_clusters = 8;
 
 var clusterer = ee.Clusterer.wekaKMeans(num_clusters).train(training);
 
@@ -706,15 +696,17 @@ Comparing against the RGB reflectance image, the lowest-confidence areas fall pr
 
 Two things are worth noting when interpreting this map. First, confidence is relative: it is normalized to the maximum intra-cluster distance observed in the AOI, so a confidence of 0.9 means "close to its centroid relative to the hardest case in the scene," not an absolute probability. Second, low confidence does not mean the labeling is wrong, it means the pixel is spectrally intermediate. Those pixels are the most informative targets for follow-up: adding training polygons in those locations for the supervised classifier in Section 4 is likely to have the greatest impact on accuracy.
 
-The `confidenceThreshold` variable controls how aggressively ambiguous pixels are masked. At 0.8 (the default), most class-boundary artifacts are removed while retaining the majority of the scene. Raising it to 0.9 or higher isolates only the core, most homogeneous areas of each class; lowering it toward 0.5 recovers more pixels but reintroduces the mixed-cover areas.
+Pixels with low confidence are spectrally intermediate rather than necessarily mislabeled. You can use the confidence layer to identify areas for closer inspection or to guide where to add training polygons.
 
 ## 4. Random Forest Supervised Classification
 
-[Part 4 - Open In Code Editor](https://code.earthengine.google.com/5ef90495bc9919c87770f7080315265c)
+[Part 4 - Open In Code Editor](https://code.earthengine.google.com/3b6adba5e8554c30869895f99e326441)
 
 While k-Means discovers structure without any prior knowledge, Random Forest is a supervised classifier that learns from labeled examples you provide. This makes it more precise for distinguishing classes that are spectrally similar but ecologically distinct (such as roads and stressed vegetation) because the training polygons directly show the classifier what each class looks like in feature space.
 
 ### 4a. Read in the feature stack using the top principal components + CHM, along with reference layers for drawing training polygons
+
+**Note:** This script requires the `zStack_SERC_2022` asset exported in section 3a. Replace `<your-cloud-project>` in the `zStack` asset path with your own Google Cloud project ID.
 
 This script reuses the `zStack` (z-scored PC1–PC5 + CHM) already built in section 3. Z-scoring is not required for Random Forest. Unlike k-Means, RF makes no assumptions about feature scale or distance, but since we already have it, we can re-use it. The classification results will be equivalent to training on an un-scaled feature stack; Random Forest's internal decision tree splits are invariant to rescaling the input features.
 
@@ -746,7 +738,7 @@ Map.centerObject(aoi, 14);
 
 Map.addLayer(
   zStack,
-  {bands: ['CHM_z','PC1_z','PC2_z'], min: -1, max: 1},
+  {bands: ['CHM_z', 'PC1_z', 'PC2_z'], min: -1, max: 1},
   'Z-scored Feature Stack'
 );
 
@@ -758,55 +750,81 @@ Map.addLayer(
 ```
 
 ![Feature Stack](feature-stack.png)
-**Figure 6:** Feature stack layer for drawing training and test polygons. The reflectance RGB layers and individual bands from the feature stack can be used as well.
+**Figure 6:** Feature stack layer for drawing training and validation polygons. The reflectance RGB layers and individual bands from the feature stack can be used as well.
 
 ### 4b. Select polygons representing different land cover types
 
-To train the classifier, you need labeled examples of each land cover type. Here, five classes are defined: water, man-made surfaces, stressed vegetation, low vegetation, and forest. Each class is represented by two small polygons drawn over areas that are clearly identifiable in the RGB reflectance image and the CHM. The polygons are given a numeric `class` property and merged into a single `FeatureCollection` that will be passed to `sampleRegions` in the next step. If you want to experiment with your own training areas, you can draw new polygons directly in the Code Editor's geometry tools and assign them the same `class` values.
+To train the classifier, you need labeled examples of each land cover type. Here, five classes are defined: water, man-made surfaces, stressed vegetation, low vegetation, and forest. Each class is represented by several rectangles spread across the AOI (five per class, plus nine smaller rectangles for man-made surfaces, which occupy only small patches in this scene), drawn over areas that are clearly identifiable in the RGB reflectance image and the CHM. Using several polygons per class captures more of each class's natural variability (for example, different roof materials or field conditions) than one or two large polygons. The polygons are given a numeric `class` property and merged into a single `FeatureCollection` that will be sampled in the next step. If you want to experiment with your own training areas, you can draw new polygons directly in the Code Editor's geometry tools and assign them the same `class` values.
 
 For accuracy assessment, prepare a second separate `FeatureCollection` of validation polygons drawn in different locations than the training polygons, with the same numeric `class` properties (1–5). Keeping training and validation polygons spatially separate will provide a more reliable accuracy assessment.
 
 ```js
 // ------------------------------------------------------------
 // Define training polygons
-// Draw these in the Code Editor or replace the placeholders below.
+// Draw these in the Code Editor or replace the rectangles below.
 // Each polygon needs a numeric class property (1-5).
 // ------------------------------------------------------------
 
-var water = ee.FeatureCollection([
-  ee.Feature(
-    ee.Geometry.MultiPolygon(
-      [[[[-76.5282, 38.8928],[-76.5282, 38.8923],[-76.5275, 38.8923],[-76.5275, 38.8928]]],
-      [[[-76.5255, 38.8869],[-76.5255, 38.8853],[-76.5232, 38.8853],[-76.5232, 38.8869]]]]),
-      {class: 1})]);
-      
-var manMade = ee.FeatureCollection([
-  ee.Feature(
-    ee.Geometry.MultiPolygon(
-      [[[[-76.5258, 38.8922],[-76.5258, 38.8919],[-76.5254, 38.8919],[-76.5254, 38.8922]]],
-      [[[-76.5196, 38.8873],[-76.5196, 38.8872],[-76.5195, 38.8872],[-76.5195, 38.8873]]]]),
-      {class: 2})]);      
+// Helper to build a class FeatureCollection from a list of rectangles,
+// each given as [xMin, yMin, xMax, yMax] in longitude/latitude.
+function rectanglesToClass(rectangles, classId) {
+  return ee.FeatureCollection(rectangles.map(function(coords) {
+    return ee.Feature(ee.Geometry.Rectangle(coords, null, false), {class: classId});
+  }));
+}
 
-var stressedVeg = ee.FeatureCollection([
-  ee.Feature(
-    ee.Geometry.MultiPolygon(
-      [[[[-76.5370, 38.8723],[-76.5370, 38.8714],[-76.5359, 38.8714],[-76.5359, 38.8723]]],
-      [[[-76.5311, 38.8719],[-76.5311, 38.8711],[-76.5302, 38.8711],[-76.5302, 38.8719]]]]),
-      {class: 3})]);
+// Rectangles within each class are the same size, so each contributes
+// a similar share of that class's training samples.
 
-var lowVeg = ee.FeatureCollection([
-  ee.Feature(
-    ee.Geometry.MultiPolygon(
-      [[[[-76.5276, 38.8893],[-76.5276, 38.8887],[-76.5269, 38.8887],[-76.5269, 38.8893]]],
-      [[[-76.5325, 38.8750],[-76.5325, 38.8744],[-76.5317, 38.8744],[-76.5317, 38.8750]]]]),
-      {class: 4})]);
+// Water: 120 x 120 m
+var water = rectanglesToClass([
+  [-76.535599, 38.889989, -76.534215, 38.891068],
+  [-76.531308, 38.885713, -76.529923, 38.886793],
+  [-76.524270, 38.877027, -76.522885, 38.878107],
+  [-76.524613, 38.863762, -76.523228, 38.864842],
+  [-76.533711, 38.864398, -76.532326, 38.865477]
+], 1);
 
-var forest = ee.FeatureCollection([
-  ee.Feature(
-    ee.Geometry.MultiPolygon(
-      [[[[-76.5373, 38.8765],[-76.5373, 38.8754],[-76.5359, 38.8754],[-76.5359, 38.8765]]],
-      [[[-76.5334, 38.8724],[-76.5334, 38.8712],[-76.5320, 38.8712],[-76.5320, 38.8724]]]]),
-      {class: 5})]);
+// Man-made: up to 10 x 10 m. Built surfaces in the AOI are small, so this
+// class uses more, smaller rectangles than the others.
+var manMade = rectanglesToClass([
+  [-76.525704, 38.892151, -76.525589, 38.892241],
+  [-76.525017, 38.892735, -76.524901, 38.892825],
+  [-76.521275, 38.889626, -76.521159, 38.889716],
+  [-76.529820, 38.889233, -76.529704, 38.889322],
+  [-76.528521, 38.889454, -76.528406, 38.889544],
+  [-76.530846, 38.893564, -76.530746, 38.893643],
+  [-76.521705, 38.893442, -76.521590, 38.893532],
+  [-76.518568, 38.893743, -76.518488, 38.893810],
+  [-76.522632, 38.890251, -76.522538, 38.890328]
+], 2);
+
+// Stressed vegetation: 40 x 40 m
+var stressedVeg = rectanglesToClass([
+  [-76.527858, 38.878639, -76.527396, 38.878999],
+  [-76.538175, 38.877190, -76.537713, 38.877550],
+  [-76.522876, 38.871269, -76.522414, 38.871628],
+  [-76.535245, 38.869984, -76.534783, 38.870344],
+  [-76.532047, 38.873409, -76.531586, 38.873768]
+], 3);
+
+// Low vegetation: 30 x 30 m
+var lowVeg = rectanglesToClass([
+  [-76.541234, 38.887893, -76.540887, 38.888163],
+  [-76.527351, 38.888851, -76.527004, 38.889121],
+  [-76.533291, 38.875922, -76.532945, 38.876192],
+  [-76.539783, 38.865901, -76.539437, 38.866171],
+  [-76.538378, 38.865050, -76.538032, 38.865319]
+], 4);
+
+// Forest: 100 x 100 m
+var forest = rectanglesToClass([
+  [-76.540526, 38.874862, -76.539373, 38.875762],
+  [-76.540204, 38.868998, -76.539051, 38.869898],
+  [-76.522373, 38.868079, -76.521219, 38.868979],
+  [-76.529432, 38.865824, -76.528279, 38.866724],
+  [-76.540908, 38.892139, -76.539753, 38.893039]
+], 5);
 
 var trainingPolygons = water
   .merge(manMade)
@@ -821,103 +839,132 @@ Next, create separate validation polygons, which will be used to test on to asse
 
 ```js
 // ------------------------------------------------------------
-// Define test polygons
-// These should be in separate areas than the training polygons
+// Define validation polygons
+// These should be in separate areas from the training polygons.
 // Each polygon needs a numeric class property (1-5).
+// Rectangles use the same [xMin, yMin, xMax, yMax] format and
+// rectanglesToClass helper as the training polygons.
 // ------------------------------------------------------------
 
-var water_test = ee.FeatureCollection([
-  ee.Feature(
-    ee.Geometry.Polygon(
-      [[[-76.5240, 38.8769],[-76.5213, 38.8769],[-76.5213, 38.8791],[-76.5240, 38.8790]]]),
-      {class: 1})]);
-      
-var manMade_test = ee.FeatureCollection([
-  ee.Feature(
-    ee.Geometry.MultiPolygon(
-      [[[[-76.5258, 38.8922],[-76.5258, 38.8919],[-76.5254, 38.8919],[-76.5254, 38.8922]]],
-      [[[-76.5196, 38.8873],[-76.5196, 38.8872],[-76.5195, 38.8872],[-76.5195, 38.8873]]]]),
-      {class: 2})]);      
+// Water: 80 x 80 m
+var waterValidation = rectanglesToClass([
+  [-76.524103, 38.884329, -76.523180, 38.885049],
+  [-76.521442, 38.874273, -76.520519, 38.874993],
+  [-76.525433, 38.868593, -76.524510, 38.869313],
+  [-76.537278, 38.887101, -76.536355, 38.887821],
+  [-76.529167, 38.894383, -76.528244, 38.895103]
+], 1);
 
-var stressedVeg_test = ee.FeatureCollection([
-  ee.Feature(
-    ee.Geometry.MultiPolygon(
-      [[[[-76.5370, 38.8723],[-76.5370, 38.8714],[-76.5359, 38.8714],[-76.5359, 38.8723]]],
-      [[[-76.5311, 38.8719],[-76.5311, 38.8711],[-76.5302, 38.8711],[-76.5302, 38.8719]]]]),
-      {class: 3})]);
+// Man-made: up to 10 x 10 m
+var manMadeValidation = rectanglesToClass([
+  [-76.531205, 38.874653, -76.531090, 38.874743],
+  [-76.519255, 38.894215, -76.519174, 38.894282],
+  [-76.519507, 38.893271, -76.519416, 38.893342],
+  [-76.519331, 38.890890, -76.519266, 38.890947],
+  [-76.518419, 38.891187, -76.518336, 38.891249],
+  [-76.521915, 38.888628, -76.521816, 38.888705],
+  [-76.533149, 38.895924, -76.533074, 38.895983],
+  [-76.537225, 38.867361, -76.537147, 38.867425],
+  [-76.534632, 38.863402, -76.534516, 38.863492],
+  [-76.540386, 38.864386, -76.540298, 38.864453]
+], 2);
 
-var lowVeg_test = ee.FeatureCollection([
-  ee.Feature(
-    ee.Geometry.MultiPolygon(
-      [[[[-76.5276, 38.8893],[-76.5276, 38.8887],[-76.5269, 38.8887],[-76.5269, 38.8893]]],
-      [[[-76.5325, 38.8750],[-76.5325, 38.8744],[-76.5317, 38.8744],[-76.5317, 38.8750]]]]),
-      {class: 4})]);
+// Stressed vegetation: 50 x 50 m
+var stressedVegValidation = rectanglesToClass([
+  [-76.529425, 38.869479, -76.528848, 38.869928],
+  [-76.535723, 38.872202, -76.535146, 38.872652],
+  [-76.530061, 38.873640, -76.529484, 38.874090],
+  [-76.526864, 38.874408, -76.526287, 38.874858],
+  [-76.531102, 38.877624, -76.530525, 38.878074]
+], 3);
 
-var forest_test = ee.FeatureCollection([
-  ee.Feature(
-    ee.Geometry.MultiPolygon(
-      [[[[-76.5373, 38.8765],[-76.5373, 38.8754],[-76.5359, 38.8754],[-76.5359, 38.8765]]],
-      [[[-76.5334, 38.8724],[-76.5334, 38.8712],[-76.5320, 38.8712],[-76.5320, 38.8724]]]]),
-      {class: 5})]);
+// Low vegetation: 20 x 20 m
+var lowVegValidation = rectanglesToClass([
+  [-76.532220, 38.874636, -76.531989, 38.874816],
+  [-76.538614, 38.863827, -76.538384, 38.864007],
+  [-76.521362, 38.891931, -76.521131, 38.892106],
+  [-76.526048, 38.893968, -76.525817, 38.894148],
+  [-76.533669, 38.874675, -76.533438, 38.874855]
+], 4);
 
-var validationPolygons = water_test
-  .merge(manMade_test)
-  .merge(stressedVeg_test)
-  .merge(lowVeg_test)
-  .merge(forest_test);
+// Forest: 50 x 50 m
+var forestValidation = rectanglesToClass([
+  [-76.521331, 38.890723, -76.520754, 38.891173],
+  [-76.530552, 38.891934, -76.529975, 38.892384],
+  [-76.534818, 38.878631, -76.534241, 38.879081],
+  [-76.538316, 38.882657, -76.537739, 38.883107],
+  [-76.519399, 38.888710, -76.518822, 38.889160]
+], 5);
 
-Map.addLayer(testPolygons, {color: 'yellow', opacity: 0.25}, 'Test polygons');
+var validationPolygons = waterValidation
+  .merge(manMadeValidation)
+  .merge(stressedVegValidation)
+  .merge(lowVegValidation)
+  .merge(forestValidation);
+
+Map.addLayer(validationPolygons, {color: 'yellow', opacity: 0.25}, 'Validation polygons');
 ```
 
 ![Training and Validation Polygons](training-validation-polygons.png)
-**Figure 7:** Training and validation polygons used for classificaiton and assessment.
+**Figure 7:** Training and validation polygons used for classification and assessment.
 
 ### 4c. Classification
 
-With training polygons defined, this script samples `zStack` at each polygon location and trains a Random Forest classifier with 100 trees. Accuracy is evaluated using a separate set of validation polygons drawn in different locations from the training polygons. This produces a spatially independent test set, avoiding the inflated accuracy that results from randomly splitting pixels within the same polygons used for training. Random Forest is a good default choice here because it is robust to the class imbalance typical of land cover datasets and its tree-based splits are unaffected by feature scaling.
+With training polygons defined, this script samples `zStack` within the polygons and trains a Random Forest classifier with 100 trees. Because the polygons differ in size, sampling every pixel would let the largest polygons (water and forest) dominate both training and accuracy metrics. Instead, `stratifiedSample` draws a fixed number of random pixels per class, so each class contributes equally (a class with fewer pixels than requested contributes all of its pixels). Accuracy is evaluated using a separate set of validation polygons drawn in different locations from the training polygons. This produces a spatially independent test set, avoiding the inflated accuracy that results from randomly splitting pixels within the same polygons used for training. Random Forest is a good default choice here because it is robust to the class imbalance typical of land cover datasets and its tree-based splits are unaffected by feature scaling.
 
 ```js
 // ------------------------------------------------------------
 // Random Forest Classification using the z-scored feature stack.
 // ------------------------------------------------------------
 
-// Sample zStack at training polygon locations.
-// sampleRegions copies the class property into each sampled pixel.
-var trainSet = zStack.sampleRegions({
-  collection: trainingPolygons,
-  properties: ['class'],
-  scale: 1,
-  geometries: true
-});
+// ------------------------------------------------------------
+// Helper to draw a class-balanced sample of zStack pixels from polygons.
+// The polygons are converted to a class image (pixels outside the
+// polygons are masked), then stratifiedSample draws up to
+// pointsPerClass random pixels from each class.
+// ------------------------------------------------------------
+function sampleByClass(polygons, pointsPerClass) {
+  var classImage = polygons
+    .reduceToImage({properties: ['class'], reducer: ee.Reducer.first()})
+    .toInt()
+    .rename('class');
 
-// Print per-class training sample counts to check for imbalance.
+  return zStack.addBands(classImage).stratifiedSample({
+    numPoints: pointsPerClass,
+    classBand: 'class',
+    region: polygons.geometry(),
+    scale: 1,
+    seed: 42,
+    geometries: true,
+    tileScale: 4
+  });
+}
+
+// Sample training pixels from the training polygons.
+var trainSet = sampleByClass(trainingPolygons, 500);
+
+// ------------------------------------------------------------
+// Create the validationSet from spatially independent validation polygons
+// These must be drawn in different locations from the training polygons,
+// with the same numeric 'class' property (1=water, 2=manMade, 3=stressedVeg,
+// 4=lowVeg, 5=forest).
+// ------------------------------------------------------------
+var validationSet = sampleByClass(validationPolygons, 200);
+
+// Print per-class sample counts to confirm the classes are balanced.
+// Classes whose polygons contain fewer pixels than requested will
+// show lower counts.
 var classIds = [1, 2, 3, 4, 5];
 var classNames = ['water', 'manMade', 'stressedVeg', 'lowVeg', 'forest'];
 print('Total training samples', trainSet.size());
+print('Total validation samples', validationSet.size());
 classIds.forEach(function(c, i) {
   print(
-    'Train count — ' + classNames[i],
-    trainSet.filter(ee.Filter.eq('class', c)).size()
+    classNames[i] + ' (train, validation)',
+    trainSet.filter(ee.Filter.eq('class', c)).size(),
+    validationSet.filter(ee.Filter.eq('class', c)).size()
   );
 });
-
-// ------------------------------------------------------------
-// Create the testSet from spatially independent validation polygons
-// These must be drawn in different locations from the training polygons, 
-// with the same numeric 'class' property (1=water, 2=manMade, 3=stressedVeg,
-// 4=lowVeg, 5=forest). 
-// ------------------------------------------------------------
-
-var testSet = zStack.sampleRegions({
-  collection: testPolygons,
-  properties: ['class'],
-  scale: 1,
-  geometries: true
-});
-
-print('Total validation samples', testSet.size());
-
-Map.addLayer(validationPolygons, {color: 'yellow', opacity: 0.4}, 'Validation polygons', false);
 
 // ------------------------------------------------------------
 // Train the Random Forest classifier
@@ -965,25 +1012,18 @@ Three summary metrics are printed:
 // ------------------------------------------------------------
 // Evaluate on held-out validation data
 // ------------------------------------------------------------
-var validated = testSet.classify(classifier);
+var validated = validationSet.classify(classifier);
 
 var confusion = validated.errorMatrix('class', 'classification');
 print('Confusion matrix', confusion);
 print('Overall accuracy', confusion.accuracy());
-print("Recall:", confusion.producersAccuracy());
-print("Precision:", confusion.consumersAccuracy());
+print('Recall:', confusion.producersAccuracy());
+print('Precision:', confusion.consumersAccuracy());
 ```
 
-```
-Overall accuracy: 0.9972...
-Recall:       [0.9996, 0.8973, 0.9823, 0.9990, 0.9968]
-Precision:    [0.9999, 0.6823, 0.9940, 0.9501, 0.9999]
-```
+The confusion matrix and accuracy metrics are calculated from the separate validation polygons, so the results will depend on where those polygons are drawn and how representative they are. Review producer's and consumer's accuracy for each class to identify omissions and confusions; if a class performs poorly, add representative training polygons and retain separate validation areas for evaluation.
 
-The overall accuracy is very high (99.7%), but the recall and precision show a class-wise breakdown. The 2nd class (man-made) has the lowest recall (89.7%) and precision (68.2%). This makes sense with what we saw in the k-means classificaiton as well. Looking at the number of training data points for this class, we can see that it's much lower than the other classes, since there is relatively less built environment pixels in the scene than the other classes. More training points may be required to improve the accuracy for this class.
-
-
-Because the validation polygons are drawn in different locations from the training polygons, the accuracy metrics here reflect how well the classifier generalizes spatially, not just how well it memorizes pixels within the same patches. Expect overall accuracy in the 85–95% range, with water and forest scoring highest. Man-made surfaces and stressed vegetation are the most likely sources of confusion because their spectral signatures overlap in the PC bands. If accuracy for those classes is low, add more training polygons in areas where the RGB image clearly distinguishes them.
+Keep in mind that these metrics are indicative rather than a rigorous estimate of map accuracy. Pixels within the same polygon are spatially correlated, so each polygon behaves more like a single sample than hundreds of independent ones, and hand-drawn polygons tend to fall on homogeneous, easy-to-classify areas rather than on edges and mixed pixels where errors concentrate. Using several smaller validation polygons per class, spread across the AOI, reduces this bias. For a formal accuracy assessment, the recommended approach is a stratified random sample of points drawn from the classified map, with each point labeled independently by visual interpretation (see [Olofsson et al., 2014](https://doi.org/10.1016/j.rse.2014.02.015)).
 
 ## 5. Discussion
 
@@ -1009,7 +1049,7 @@ For both classifiers, PCA provides two concrete benefits with NEON hyperspectral
 
 **1. Memory and compute efficiency.** Running k-Means or `sampleRegions` directly on 426 raw bands would be very slow and may hit Earth Engine's memory limits. With 5 PCs, the same information is encoded in a fraction of the data volume.
 
-**2. Noise reduction.** Hyperspectral sensors record across a broad range of the electromagnetic spectrum, including atmospheric water vapor absorption bands (~1340-1445 nm and 1790-1955 nm) where the signal-to-noise ratio drops sharply and bands carry little surface information. These bands are set to -100 in the GEE datasets. Some of the bands and the beginning and end of the spectrum are also noisy. PCA concentrates signal from the valid bands into the leading components and downweights the noisy bands, so the classifiers are working on a cleaner representation of the data.
+**2. Potential noise reduction.** Hyperspectral sensors record across a broad range of the electromagnetic spectrum, including atmospheric water vapor absorption bands (~1340-1445 nm and 1790-1955 nm) where the signal-to-noise ratio drops sharply and bands carry little surface information. These bands are set to -100 in the GEE datasets, so their zero variance means they do not contribute useful information to covariance-based PCA. However, PCA maximizes variance, not signal quality: noisy bands near the spectral edges can still have substantial influence on the leading components. Inspecting the PCA loadings and excluding known noisy edge bands before analysis can be a useful refinement.
 
 Additionally, for k-Means, there is another benefit:
 
@@ -1021,7 +1061,7 @@ For Random Forest, the benefit of decorrelation is less critical. The algorithm 
 
 ## Recap
 
-In this tutorial, you applied PCA to NEON's 426-band hyperspectral reflectance data to produce a compact, memory-efficient feature set, then combined it with a lidar-derived Canopy Height Model to classify land cover using both k-Means unsupervised clustering and a Random Forest supervised classifier. You used a representative pixel sample to compute PCA statistics without exceeding Earth Engine's memory limits, and generated a per-pixel confidence map to identify ambiguous cluster assignments. The discussion compared the trade-offs between the two classifiers and explained why PCA is particularly valuable for NEON's hyperspectral data, which contains hundreds of bands.
+In this tutorial, you applied Principal Component Analysis (PCA) to NEON's 426-band hyperspectral reflectance data to produce a compact, memory-efficient feature set, then combined it with a lidar-derived Canopy Height Model to classify land cover using both k-Means unsupervised clustering and a Random Forest supervised classifier. You used a representative pixel sample to compute PCA statistics without exceeding Earth Engine's memory limits, and generated a per-pixel confidence map to identify ambiguous cluster assignments. The discussion compared the trade-offs between the two classifiers and explained why PCA is particularly valuable for NEON's hyperspectral data, which contains hundreds of bands.
 
 ## Additional Resources
 
@@ -1030,4 +1070,3 @@ If you are interested in learning more about working with NEON data in GEE, or i
 1. [Intro to AOP Data in Google Earth Engine (GEE) Tutorial Series](https://www.neonscience.org/resources/learning-hub/tutorials/intro-aop-data-google-earth-engine-gee-tutorial-series)
 2. [Intro to AOP Datasets in Google Earth Engine (GEE) Python](https://www.neonscience.org/resources/learning-hub/tutorials/aop-gee-py-intro)
 3. [Get Started with NEON Data: A Series of Data Tutorials](https://www.neonscience.org/resources/learning-hub/tutorials/get-started-neon-data-series-data-tutorials)
-
